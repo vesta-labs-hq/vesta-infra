@@ -24,7 +24,9 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
     container_name: vesta-keycloak
-    command: ["start-dev"]
+    command: ["start-dev", "--import-realm"]
+    volumes:
+      - ./keycloak/vesta-realm.json:/opt/keycloak/data/import/vesta-realm.json:ro
     restart: unless-stopped
     depends_on:
       postgres:
@@ -55,3 +57,52 @@ volumes:
 networks:
   vesta-net:
     driver: bridge
+
+vesta-core-api:
+    profiles: ["apps"]
+    build:
+      context: ../vesta-core-api
+    container_name: vesta-core-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${VESTA_DB:-vesta}
+      SPRING_DATASOURCE_USERNAME: ${VESTA_DB_USER:-vesta}
+      SPRING_DATASOURCE_PASSWORD: ${VESTA_DB_PASS:-vesta_local_pass}
+      # Split URLs: validate browser 'iss' claim, fetch JWKS internally over Docker network
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8081}/realms/vesta
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/vesta/protocol/openid-connect/certs
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - vesta-net
+
+  vesta-admin-dashboard:
+    profiles: ["apps"]
+    build:
+      context: ../vesta-admin-dashboard
+    container_name: vesta-admin-dashboard
+    restart: unless-stopped
+    depends_on:
+      - vesta-core-api
+    ports:
+      - "127.0.0.1:5173:80"
+    networks:
+      - vesta-net
+
+  vesta-guest-pwa:
+    profiles: ["apps"]
+    build:
+      context: ../vesta-guest-pwa
+    container_name: vesta-guest-pwa
+    restart: unless-stopped
+    depends_on:
+      - vesta-core-api
+    ports:
+      - "127.0.0.1:5174:80"
+    networks:
+      - vesta-net
